@@ -27,20 +27,21 @@ The system is **real-time**, **self-improving**, and balances fast Discord react
 - **Graph DB**: Neo4j (async driver)
 - **Queue**: Redis (simple task queue)
 - **Config**: pydantic-settings + .env
-- **Project Tool**: uv (fast dependency management)
+- **Project Tool**: [uv](https://github.com/astral-sh/uv) (fast dependency management)
 - **LLM Provider**: Mistral AI (mistral-large-latest)
 
 ## Quick Start (Local Dev)
 
 1. **Prerequisites**
-   - Python 3.13+
+   - [uv](https://github.com/astral-sh/uv) installed
    - Docker (for Redis + Neo4j)
    - Mistral AI API key
 
 2. **Spin up dependencies**
    ```bash
-   docker run -d -p 6379:6379 redis:latest
+   docker run -d -p 6379:6379 --name flawdbot-redis redis:latest
    docker run -d -p 7474:7474 -p 7687:7687 \
+     --name flawdbot-neo4j \
      -e NEO4J_AUTH=neo4j/password \
      neo4j:latest
    ```
@@ -48,55 +49,67 @@ The system is **real-time**, **self-improving**, and balances fast Discord react
 3. **Configure environment**
    ```bash
    # Create .env file
-   cat > .env << EOF
-   DISCORD_TOKEN=your_discord_bot_token
-   FORUM_CHANNEL_ID=your_forum_channel_id
-   NEO4J_URI=bolt://localhost:7687
-   NEO4J_USER=neo4j
-   NEO4J_PASSWORD=password
-   MISTRAL_API_KEY=your_mistral_api_key
-   REDIS_URL=redis://localhost:6379/0
-   EOF
+   cp .env.example .env
+   
+   # Edit .env with your credentials
+   # DISCORD_TOKEN=...
+   # FORUM_CHANNEL_ID=...
+   # MISTRAL_API_KEY=...
    ```
 
-4. **Install dependencies**
+4. **Install and Run**
+   We use `uv` for lightning-fast setups.
+
    ```bash
-   # Using uv (recommended)
+   # Sync dependencies
    uv sync
 
-   # Or pip
-   pip install -r requirements.txt
+   # Run the bot (loads .env automatically)
+   uv run bot.py
+   
+   # (In a separate terminal) Run the queue worker
+   uv run queue_worker.py
+   
+   # (In a separate terminal) Run the API server
+   uv run uvicorn api:app --reload
    ```
 
-5. **Run the bot**
-   ```bash
-   python main.py
-   ```
+## Production Deployment: Render (Recommended)
 
-The bot will:
-- Connect to Discord and monitor the forum channel
-- Process messages through the Redis queue
-- Extract structured thoughts using DSPy
-- Store insights in Neo4j
-- Provide evidence-backed responses
+This project is configured for one-click deployment on Render using `render.yaml`.
+It utilizes the blueprint spec to deploy four services and a Redis instance:
 
-## Docker Deployment
+1. **flawdbot-api**: The REST API for the knowledge graph.
+2. **flawdbot-webhooks**: Endpoint for ingesting external forum events.
+3. **flawdbot-bot**: The Discord bot process.
+4. **flawdbot-queue-worker**: The background worker processing AI tasks.
+5. **flawdbot-redis**: Managed Redis instance for the job queue.
 
-```bash
-# Build and start all services
-docker-compose up -d
+### Prerequisites
+- [Neo4j AuraDB](https://neo4j.com/cloud/aura/) instance (Free tier works great).
+- Render account.
 
-# View logs
-docker-compose logs -f
+### Deploy Steps
 
-# Stop services
-docker-compose down
-```
-
-Services available:
-- **Neo4j Browser**: http://localhost:7474
-- **API Server**: http://localhost:8000
-- **Webhook Server**: http://localhost:8001
+1. **Push to GitHub**: Ensure this repo is on your GitHub.
+2. **Neo4j Setup**:
+   - Create a free instance on Neo4j Aura.
+   - Note down the `Connect URI` (e.g., `neo4j+s://xxx.databases.neo4j.io`), `Username` (usually `neo4j`), and `Password`.
+3. **Render Blueprints**:
+   - Go to the [Render Dashboard](https://dashboard.render.com/).
+   - Click **New +** -> **Blueprint**.
+   - Connect your repository.
+   - Render will detect `render.yaml`.
+4. **Environment Variables**:
+   - You will be prompted to input your environment variables (secrets). Fill in:
+     - `DISCORD_TOKEN`
+     - `FORUM_CHANNEL_ID`
+     - `MISTRAL_API_KEY`
+     - `NEO4J_URI` (from AuraDB)
+     - `NEO4J_USER` (from AuraDB)
+     - `NEO4J_PASSWORD` (from AuraDB)
+     - `DISCORD_WEBHOOK_SECRET` (optional)
+5. **Apply**: Click **Apply**. Render will deploy all services automatically.
 
 ## API Usage
 
@@ -119,144 +132,6 @@ curl -X POST http://localhost:8000/search \
     "limit": 10
   }'
 ```
-
-### List Patterns
-```bash
-curl http://localhost:8000/patterns
-```
-
-## Webhook Configuration
-
-### Discord
-Configure Discord webhook to POST to:
-```
-http://your-server:8001/webhooks/discord
-```
-
-### Discourse
-Configure Discourse webhook to POST to:
-```
-http://your-server:8001/webhooks/discourse
-```
-
-### Generic Forums
-POST to:
-```
-http://your-server:8001/webhooks/generic
-```
-
-With JSON payload:
-```json
-{
-  "thread_id": "123",
-  "title": "Problem title",
-  "content": "Post content",
-  "author": "username",
-  "created_at": "2024-01-01T00:00:00Z",
-  "recent_messages": "Optional context"
-}
-```
-
-## Production Deployment
-
-### Render (Recommended)
-
-**Prerequisites:**
-- Neo4j AuraDB instance (free tier available)
-- Render account
-- Mistral AI API key
-- Discord bot token
-
-**Steps:**
-
-1. **Create Neo4j AuraDB instance**
-   - Go to [Neo4j Aura](https://neo4j.com/cloud/aura/)
-   - Create free instance
-   - Copy connection URI, username, and password
-
-2. **Configure Render**
-   ```bash
-   # Install Render CLI
-   npm install -g render-cli
-
-   # Login to Render
-   render login
-
-   # Deploy from your repo
-   render deploy --env prod
-   ```
-
-3. **Set environment variables in Render dashboard:**
-   - `DISCORD_TOKEN`: Your Discord bot token
-   - `FORUM_CHANNEL_ID`: Your forum channel ID
-   - `NEO4J_URI`: Your AuraDB connection string
-   - `NEO4J_USER`: Your AuraDB username
-   - `NEO4J_PASSWORD`: Your AuraDB password
-   - `MISTRAL_API_KEY`: Your Mistral API key
-   - `DISCORD_WEBHOOK_SECRET`: Optional webhook signature secret
-
-4. **Configure Discord webhooks**
-   - Set webhook URL to: `https://your-webhook-service.onrender.com/webhooks/discord`
-
-**Services deployed:**
-- `flawdbot-api`: REST API server (web)
-- `flawdbot-webhooks`: Webhook ingestion (web)
-- `flawdbot-bot`: Discord bot worker (worker)
-- `flawdbot-queue-worker`: Queue processor (worker)
-- `flawdbot-redis`: Redis for queue (database)
-
-### AWS ECS (Alternative)
-
-See `deploy/aws/ecs-task-definition.json` for AWS deployment configuration.
-
-### GCP Cloud Run (Alternative)
-
-```bash
-# Build and push
-gcloud builds submit --tag gcr.io/PROJECT_ID/flawdbot
-
-# Deploy
-gcloud run deploy flawdbot --image gcr.io/PROJECT_ID/flawdbot --platform managed
-```
-
-## Architecture
-
-```
-Discord Forum → Bot → Redis Queue → Worker → DSPy Extractor → Neo4j
-                              ↓
-                         ForumAgent (Graph Reasoning)
-                              ↓
-                         Evidence-Backed Responses
-```
-
-**Three Main Agents:**
-1. **ForumAgent** (bot.py): Real-time Discord moderator + helper. Fast path only - no direct LLM calls.
-2. **ThoughtExtractor** (DSPy): Structured insight extraction from forum messages using ChainOfThought.
-3. **GraphReasoner** (Neo4j): Pattern detector & knowledge maintainer.
-
-## Monitoring
-
-Enable monitoring stack:
-```bash
-docker-compose --profile monitoring up -d
-```
-
-- **Grafana**: http://localhost:3000 (admin/admin)
-- **Prometheus**: http://localhost:9090
-
-## Troubleshooting
-
-**Bot not responding?**
-- Check Discord token and forum channel ID
-- Verify bot has permissions in the forum channel
-
-**DSPy extraction failing?**
-- Check Mistral API key
-- Verify Neo4j connection
-
-**Graph queries slow?**
-- Check Neo4j indexes
-- Consider adding more Neo4j memory
 
 ## Contributing
 

@@ -103,3 +103,7 @@ async def cmd_report_bias(ctx, *, note: str):
 
 async def start_bot():
     await bot.start(settings.discord_token)
+
+
+if __name__ == "__main__":
+    asyncio.run(start_bot())

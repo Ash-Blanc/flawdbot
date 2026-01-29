@@ -50,7 +50,7 @@ services:
     env: docker
     plan: free
     dockerfilePath: ./Dockerfile
-    dockerCommand: python main.py
+    dockerCommand: python bot.py
     envVars:
       - key: DISCORD_TOKEN
         sync: false
