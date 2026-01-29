@@ -18,10 +18,22 @@ from ai.coco_flow import process_single_post, batch_process_posts
 from ai.patterns import discover_patterns
 import logging
 from datetime import datetime
+from contextlib import asynccontextmanager
+from ai.cron_jobs import start_scheduler
+from prometheus_fastapi_instrumentator import Instrumentator
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="FlawdBot API", version="0.1.0")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup
+    start_scheduler()
+    Instrumentator().instrument(app).expose(app)
+    yield
+    # Shutdown (if needed)
+    pass
+
+app = FastAPI(title="FlawdBot API", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

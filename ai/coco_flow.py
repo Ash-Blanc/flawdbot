@@ -2,6 +2,7 @@
 from cocoindex import flow_def, sources, collectors, FlowBuilder
 from ai.dspy_modules import get_extractor, safe_predict
 from ai.kg import driver, upsert_thought
+from config import settings
 import logging
 import asyncio
 
@@ -23,8 +24,8 @@ def build_forum_flow(flow_builder: FlowBuilder):
     # Source: Discord forum posts (webhook or polling)
     posts = flow_builder.add_source(
         sources.DiscordSource(
-            channel_id="forum_channel",
-            webhook_url=None,  # Will be configured from settings
+            channel_id=str(settings.forum_channel_id),
+            webhook_url=settings.discord_webhook_url,
         )
     )
 

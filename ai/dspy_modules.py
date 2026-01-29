@@ -5,7 +5,9 @@ import logging
 from functools import lru_cache
 import time
 import threading
+import asyncio
 from dataclasses import dataclass, field
+from ai.kg import driver  # Import Neo4j driver
 
 logger = logging.getLogger(__name__)
 
@@ -137,34 +139,56 @@ class ForumAgentResponse(dspy.Signature):
 forum_agent = ChainOfThought(ForumAgentResponse)
 
 
+class ContradictionCheck(dspy.Signature):
+    """Analyze two problem/solution pairs to determine if they contradict."""
+    
+    problem_a: str = dspy.InputField()
+    solution_a: str = dspy.InputField()
+    problem_b: str = dspy.InputField()
+    solution_b: str = dspy.InputField()
+    
+    are_contradictory: bool = dspy.OutputField(desc="True if the solutions are mutually exclusive or opposing")
+    reasoning: str = dspy.OutputField(desc="Why they differ")
+    contradiction_type: str = dspy.OutputField(desc="'direct', 'situational', or 'none'")
+
+contradiction_program = dspy.ChainOfThought(ContradictionCheck)
+
+
 class ThoughtMetric:
     """Evaluate quality of extracted thoughts for DSPy optimization."""
 
+
     def __call__(self, example, pred, trace=None):
-        """Score thought extraction quality."""
+        """Score thought extraction quality against ground truth or heuristics."""
         score = 0.0
+        
+        # If we have ground truth (example has label), use it
+        if hasattr(example, "core_problem") and example.core_problem:
+             # Exact match on core problem is hard, but we can check semantic overlap if we had an embedding function available here
+             # For now, we trust the optimizer to use the trace to improve.
+             pass
 
-        # Core problem extraction (40%)
-        if pred.core_problem and len(pred.core_problem) > 10:
-            score += 0.4
-
-        # Sub-problems (20%)
+        # Heuristic scoring (Quality checks)
+        
+        # 1. Core Problem: Specificity check (heuristic: length)
+        if pred.core_problem and len(pred.core_problem) > 20:
+            score += 0.3
+        
+        # 2. Structure: Check for sub-issues and suggested fixes
         if pred.sub_issues and len(pred.sub_issues) > 0:
             score += 0.2
-
-        # Suggested fixes (20%)
         if pred.suggested_fixes and len(pred.suggested_fixes) > 0:
             score += 0.2
-
-        # Confidence calibration (10%)
+            
+        # 3. Contradiction detection (High value)
+        if pred.contradictions and len(pred.contradictions) > 0:
+            score += 0.2
+            
+        # 4. Calibration
         if 0.0 <= pred.confidence <= 1.0:
             score += 0.1
-
-        # Pattern recognition (10%)
-        if pred.potential_pattern:
-            score += 0.1
-
-        return score
+            
+        return min(1.0, score)
 
 
 # Optimizer - will be compiled once we have training examples
@@ -183,7 +207,106 @@ def compile_extractor(trainset):
     return compiled_extract_program
 
 
+
 def get_extractor():
     """Get the best available extractor (compiled or base)."""
     ensure_lm_configured()
     return compiled_extract_program if compiled_extract_program else extract_program
+
+
+async def extract_resolved_threads(limit: int = 50) -> list[Example]:
+    """
+    Fetch high-quality 'resolved' threads from Neo4j to use as training examples.
+    
+    A 'resolved' thread is one where:
+    - We have high confidence (> 0.8)
+    - There are suggested fixes
+    - It has been marked as 'solved' or valid via feedback (future)
+    """
+    query = """
+    MATCH (t:Thought)
+    WHERE t.confidence > 0.8 
+      AND size(t.suggested_fixes) > 0
+      AND t.core_problem IS NOT NULL
+    RETURN 
+        t.thread_id as thread_id,
+        t.core_problem as core_problem,
+        t.sub_issues as sub_issues,
+        t.suggested_fixes as suggested_fixes,
+        t.contradictions as contradictions
+    ORDER BY t.created_at DESC
+    LIMIT $limit
+    """
+    
+    # We need the original inputs for these thoughts. 
+    # Ideally, we should have stored the inputs (title, recent_messages, latest_message)
+    # on the Thought node or linked Post node.
+    # Assuming the Post node has this info.
+    
+    input_query = """
+    MATCH (p:Post)-[:SPAWNED]->(t:Thought)
+    WHERE t.confidence > 0.8 
+      AND size(t.suggested_fixes) > 0
+    RETURN
+        p.title as thread_title,
+        p.recent_messages as recent_messages,
+        p.content as latest_message,
+        t.core_problem as core_problem,
+        t.sub_issues as sub_issues,
+        t.suggested_fixes as suggested_fixes,
+        t.contradictions as contradictions
+    LIMIT $limit
+    """
+    
+    examples = []
+    async with driver.session() as session:
+        result = await session.run(input_query, limit=limit)
+        async for record in result:
+            # Create DSPy Example
+            # Inputs
+            inputs = {
+                "thread_title": record["thread_title"],
+                "recent_messages": record["recent_messages"] or "",
+                "latest_message": record["latest_message"] or ""
+            }
+            # Labels (Ground Truth assumption)
+            labels = {
+                "core_problem": record["core_problem"],
+                "sub_issues": record["sub_issues"],
+                "suggested_fixes": record["suggested_fixes"],
+                "contradictions": record.get("contradictions", [])
+            }
+            
+            ex = Example(**inputs, **labels).with_inputs("thread_title", "recent_messages", "latest_message")
+            examples.append(ex)
+            
+    logger.info(f"Extracted {len(examples)} training examples from graph")
+    return examples
+
+
+async def optimize_extractor_job():
+    """Background job to optimize the extractor using collected examples."""
+    logger.info("Starting extractor optimization job...")
+    try:
+        # 1. Fetch training data
+        trainset = await extract_resolved_threads(limit=100)
+        
+        if len(trainset) < 10:
+            logger.info("Not enough training data yet (< 10 examples). Skipping optimization.")
+            return
+
+        # 2. Run optimization (this is blocking, so maybe run in thread params)
+        # However, MIPROv2 can be heavy. We'll run it directly for now but in production 
+        # this should be a separate worker.
+        
+        def _run_optimization():
+             compile_extractor(trainset)
+             
+        # Offload to thread to not block async loop
+        await asyncio.to_thread(_run_optimization)
+        
+        logger.info("Optimization job completed successfully.")
+        
+    except Exception as e:
+        logger.error(f"Optimization job failed: {e}")
+

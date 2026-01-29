@@ -277,6 +277,22 @@ async def find_similar_thoughts(tx, query_text: str, limit: int = 5) -> list[dic
     return await find_similar_thoughts_vector(tx, query_text, limit)
 
 
+async def get_all_thought_embeddings(tx, min_confidence: float = 0.6) -> list[dict]:
+    """Get embeddings for all high-quality thoughts for clustering."""
+    query = """
+    MATCH (t:Thought)
+    WHERE t.embedding IS NOT NULL 
+      AND t.confidence >= $min_confidence
+    RETURN 
+        t.thought_id as thought_id,
+        t.core_problem as core_problem,
+        t.suggested_fixes as suggested_fixes,
+        t.embedding as embedding
+    """
+    result = await tx.run(query, min_confidence=min_confidence)
+    return [record.data() async for record in result]
+
+
 async def find_similar_thoughts_vector(
     tx, 
     query_text: str, 

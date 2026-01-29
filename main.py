@@ -1,3 +1,6 @@
+import utils.http_session
+import utils.transport
+import utils.session
 import asyncio
 from bot import start_bot
 from queue_worker import main_worker

@@ -4,6 +4,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     discord_token: str
     forum_channel_id: int
+    discord_webhook_url: str = None
 
     neo4j_uri: str
     neo4j_user: str
