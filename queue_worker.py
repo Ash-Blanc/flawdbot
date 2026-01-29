@@ -2,7 +2,7 @@ import asyncio
 import json
 from redis.asyncio import Redis
 from neo4j import AsyncSession
-from ai.dspy_modules import extract_program
+from ai.dspy_modules import get_extractor, safe_predict
 from ai.kg import driver, upsert_thought
 from config import settings
 import discord.utils
@@ -25,8 +25,10 @@ async def process_queue():
         # For simplicity: assume we only have latest message
         recent = "..."  # placeholder – improve later
 
-        prediction = extract_program(
-            thread_title="unknown",  # fetch if possible
+        extractor = get_extractor()
+        prediction = safe_predict(
+            extractor,
+            thread_title="unknown",  # TODO: fetch real thread title if available
             recent_messages=recent,
             latest_message=payload["content"],
         )
@@ -35,8 +37,15 @@ async def process_queue():
             "thread_id": str(thread_id),
             "core_problem": prediction.core_problem,
             "sub_issues": prediction.sub_issues,
+            "attempted_solutions": getattr(prediction, "attempted_solutions", []),
+            "community_responses": getattr(prediction, "community_responses", []),
             "suggested_fixes": prediction.suggested_fixes,
+            "contradictions": getattr(prediction, "contradictions", []),
             "confidence": prediction.confidence,
+            "needs_clarification": getattr(prediction, "needs_clarification", False),
+            "uncertainty_areas": getattr(prediction, "uncertainty_areas", []),
+            "potential_pattern": getattr(prediction, "potential_pattern", "new"),
+            "related_patterns": getattr(prediction, "related_patterns", []),
         }
 
         async with driver.session() as session:  # type: AsyncSession

@@ -2,8 +2,13 @@ import discord
 from discord.ext import commands
 import asyncio
 import json
+import logging
 from redis.asyncio import Redis
 from config import settings
+from ai.forum_agent import forum_agent_instance
+from ai.meta_cognition import record_bias_observation
+
+logger = logging.getLogger(__name__)
 
 
 intents = discord.Intents.default()
@@ -53,6 +58,15 @@ async def on_message(message: discord.Message):
     lower = message.content.lower()
     if any(x in lower for x in ["solved", "fixed", "thanks"]):
         await message.add_reaction("✅")
+        # Record positive feedback for meta-cognition
+        try:
+            await forum_agent_instance.store_learning(
+                thought_id=str(thread.id),
+                signal_type="solved",
+                source="reaction",
+            )
+        except Exception as e:
+            logger.warning(f"Failed to store learning feedback: {e}")
 
     # Queue for AI analysis
     payload = {
@@ -73,7 +87,18 @@ async def on_message(message: discord.Message):
 
 @bot.command(name="status")
 async def cmd_status(ctx):
-    await ctx.send("ClawdBot online • DSPy + Neo4j • Forum mode active")
+    await ctx.send("FlawdBot online • DSPy + Neo4j • Forum mode active")
+
+
+@bot.command(name="report_bias")
+async def cmd_report_bias(ctx, *, note: str):
+    """Allow users or admins to report potential advice bias."""
+    try:
+        obs = await record_bias_observation(note)
+        await ctx.send(f"Bias observation recorded: `{obs.observation_id}`")
+    except Exception as e:
+        logger.error(f"Failed to record bias observation: {e}")
+        await ctx.send("Failed to record observation. Please try again.")
 
 
 async def start_bot():

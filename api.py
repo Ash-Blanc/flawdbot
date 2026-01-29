@@ -4,9 +4,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional, List
 from ai.forum_agent import forum_agent_instance, react_forum_agent_instance
-from ai.kg import driver, search_graph, get_pattern, get_all_patterns
-from ai.dspy_modules import compile_extractor
+from ai.kg import (
+    driver,
+    search_graph,
+    get_pattern,
+    get_all_patterns,
+    get_thought_history,
+    get_graph_stats,
+)
+from ai.dspy_modules import compile_extractor, ensure_lm_configured, dspy_metrics
+from config import settings
 from ai.coco_flow import process_single_post, batch_process_posts
+from ai.patterns import discover_patterns
 import logging
 from datetime import datetime
 
@@ -67,6 +76,21 @@ async def root():
 @app.get("/health")
 async def health():
     return {"status": "healthy"}
+
+
+@app.get("/health/dspy")
+async def dspy_health():
+    """DSPy-specific health check with metrics."""
+    try:
+        ensure_lm_configured()
+        return {
+            "status": "healthy",
+            "environment": settings.dspy_environment,
+            "metrics": dspy_metrics.snapshot(),
+        }
+    except Exception as e:
+        logger.error(f"DSPy health check failed: {e}")
+        return {"status": "unhealthy", "error": str(e)}
 
 
 @app.post("/ask", response_model=QuestionResponse)
@@ -148,6 +172,48 @@ async def get_pattern_details(pattern_name: str):
     except Exception as e:
         logger.error(f"Error getting pattern: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/graph/stats")
+async def graph_stats():
+    """Return high-level statistics about the knowledge graph."""
+    try:
+        async with driver.session() as session:
+            stats = await session.execute_read(get_graph_stats)
+        return stats
+    except Exception as e:
+        logger.error(f"Error getting graph stats: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/thoughts/{thought_id}/history")
+async def thought_history(thought_id: str):
+    """Return version history for a given THOUGHT."""
+    try:
+        async with driver.session() as session:
+            history = await session.execute_read(get_thought_history, thought_id)
+        return {"thought_id": thought_id, "history": history}
+    except Exception as e:
+        logger.error(f"Error getting thought history: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/patterns/discover")
+async def discover_patterns_endpoint(background_tasks: BackgroundTasks, min_occurrences: int = 3):
+    """Trigger pattern discovery over the existing graph.
+
+    Runs in the background and returns a queued status.
+    """
+
+    async def _run_discovery() -> None:
+        try:
+            patterns = await discover_patterns(min_occurrences=min_occurrences)
+            logger.info(f"Discovered/updated {len(patterns)} patterns")
+        except Exception as e:  # pragma: no cover - background log only
+            logger.error(f"Error during pattern discovery: {e}")
+
+    background_tasks.add_task(_run_discovery)
+    return {"status": "queued", "min_occurrences": min_occurrences}
 
 
 @app.post("/optimizer/train")

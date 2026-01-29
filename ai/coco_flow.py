@@ -1,6 +1,6 @@
 """CocoIndex flow for incremental forum post processing."""
 from cocoindex import flow_def, sources, collectors, FlowBuilder
-from ai.dspy_modules import get_extractor
+from ai.dspy_modules import get_extractor, safe_predict
 from ai.kg import driver, upsert_thought
 import logging
 import asyncio
@@ -34,7 +34,8 @@ def build_forum_flow(flow_builder: FlowBuilder):
         extractor = get_extractor()
 
         # Prepare inputs for DSPy extraction
-        thought = extractor(
+        thought = safe_predict(
+            extractor,
             thread_title=post["title"],
             recent_messages=post["recent_messages"],
             latest_message=post["content"],
@@ -51,8 +52,12 @@ def build_forum_flow(flow_builder: FlowBuilder):
             "contradictions": thought.contradictions,
             "confidence": thought.confidence,
             "needs_clarification": thought.needs_clarification,
+            "uncertainty_areas": getattr(thought, "uncertainty_areas", []),
             "potential_pattern": thought.potential_pattern,
             "related_patterns": thought.related_patterns,
+            "meta_observations": getattr(thought, "meta_observations", []),
+            "thinking_modes_used": getattr(thought, "thinking_modes_used", []),
+            "evolution_notes": getattr(thought, "evolution_notes", ""),
             "author": post["author"],
             "timestamp": post["created_at"],
         }
@@ -83,7 +88,8 @@ async def process_single_post(post_data: dict):
     extractor = get_extractor()
 
     # Extract structured thought
-    thought = extractor(
+    thought = safe_predict(
+        extractor,
         thread_title=post_data.get("title", ""),
         recent_messages=post_data.get("recent_messages", ""),
         latest_message=post_data.get("content", ""),
@@ -100,8 +106,12 @@ async def process_single_post(post_data: dict):
         "contradictions": thought.contradictions,
         "confidence": thought.confidence,
         "needs_clarification": thought.needs_clarification,
+        "uncertainty_areas": getattr(thought, "uncertainty_areas", []),
         "potential_pattern": thought.potential_pattern,
         "related_patterns": thought.related_patterns,
+        "meta_observations": getattr(thought, "meta_observations", []),
+        "thinking_modes_used": getattr(thought, "thinking_modes_used", []),
+        "evolution_notes": getattr(thought, "evolution_notes", ""),
         "author": post_data.get("author", "unknown"),
         "timestamp": post_data.get("created_at"),
     }

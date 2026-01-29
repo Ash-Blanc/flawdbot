@@ -2,15 +2,95 @@ import dspy
 from dspy import ChainOfThought, Example, predict, MIPROv2, BootstrapFewShot
 from config import settings
 import logging
+from functools import lru_cache
+import time
+import threading
+from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
 
-# Configure LM with Mistral AI
-lm = dspy.Mistral(
-    model="mistral-large-latest",
-    api_key=settings.mistral_api_key,
-)
-dspy.settings.configure(lm=lm)
+
+# ---------------------------------------------------------------------------
+# DSPy Metrics (thread-safe counters for observability)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class DSPyMetrics:
+    """Simple in-memory metrics for DSPy calls."""
+    total_calls: int = 0
+    successful_calls: int = 0
+    failed_calls: int = 0
+    total_latency_ms: float = 0.0
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def record(self, success: bool, latency_ms: float) -> None:
+        with self._lock:
+            self.total_calls += 1
+            if success:
+                self.successful_calls += 1
+            else:
+                self.failed_calls += 1
+            self.total_latency_ms += latency_ms
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {
+                "total_calls": self.total_calls,
+                "successful_calls": self.successful_calls,
+                "failed_calls": self.failed_calls,
+                "success_rate": self.successful_calls / max(self.total_calls, 1),
+                "avg_latency_ms": self.total_latency_ms / max(self.total_calls, 1),
+            }
+
+
+dspy_metrics = DSPyMetrics()
+
+@lru_cache(maxsize=1)
+def get_lm():
+    """Lazy LM initialization - only called when needed."""
+    lm = dspy.Mistral(
+        model="mistral-large-latest",
+        api_key=settings.mistral_api_key,
+    )
+    dspy.settings.configure(lm=lm)
+    logger.info("Configured DSPy LM: mistral-large-latest")
+    return lm
+
+
+def ensure_lm_configured():
+    """Ensure the global DSPy LM is configured before use."""
+    get_lm()
+
+
+class DSPyPredictionError(Exception):
+    """Custom exception wrapper for DSPy prediction failures."""
+
+
+def safe_predict(module, **kwargs):
+    """Run a DSPy module with basic error handling, latency logging, and metrics."""
+    ensure_lm_configured()
+    start = time.perf_counter()
+    try:
+        result = module(**kwargs)
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        dspy_metrics.record(success=True, latency_ms=elapsed_ms)
+        logger.info(
+            "DSPy call %s succeeded in %.1f ms",
+            getattr(module, "__class__", type(module)).__name__,
+            elapsed_ms,
+        )
+        return result
+    except Exception as e:  # pragma: no cover - defensive logging
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        dspy_metrics.record(success=False, latency_ms=elapsed_ms)
+        logger.error(
+            "DSPy call %s failed in %.1f ms: %s",
+            getattr(module, "__class__", type(module)).__name__,
+            elapsed_ms,
+            e,
+            exc_info=True,
+        )
+        raise DSPyPredictionError(str(e)) from e
 
 
 class ExtractThought(dspy.Signature):
@@ -28,8 +108,12 @@ class ExtractThought(dspy.Signature):
     contradictions: list[str] = dspy.OutputField(desc="conflicting advice detected")
     confidence: float = dspy.OutputField(desc="0.0 to 1.0")
     needs_clarification: bool = dspy.OutputField()
+    uncertainty_areas: list[str] = dspy.OutputField(desc="explicit unknowns / unclear areas")
     potential_pattern: str = dspy.OutputField(desc="known pattern name or 'new'")
     related_patterns: list[str] = dspy.OutputField(desc="similar patterns from graph")
+    meta_observations: list[str] = dspy.OutputField(desc="higher-level insights about this thread")
+    thinking_modes_used: list[str] = dspy.OutputField(desc="thinking modes used while analyzing (analytical, exploratory, etc.)")
+    evolution_notes: str = dspy.OutputField(desc="how understanding evolved while reading the thread")
 
 
 extract_program = ChainOfThought(ExtractThought)
@@ -93,6 +177,7 @@ compiled_extract_program = None
 def compile_extractor(trainset):
     """Compile the extractor with training examples."""
     global compiled_extract_program
+    ensure_lm_configured()
     logger.info(f"Compiling extractor with {len(trainset)} examples")
     compiled_extract_program = optimizer.compile(extract_program, trainset=trainset)
     return compiled_extract_program
@@ -100,4 +185,5 @@ def compile_extractor(trainset):
 
 def get_extractor():
     """Get the best available extractor (compiled or base)."""
+    ensure_lm_configured()
     return compiled_extract_program if compiled_extract_program else extract_program

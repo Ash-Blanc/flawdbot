@@ -2,7 +2,15 @@
 import dspy
 from dspy import ChainOfThought, ReAct
 from ai.dspy_modules import ForumAgentResponse, forum_agent
-from ai.kg import driver, find_similar_thoughts, get_pattern, search_graph
+from ai.kg import (
+    driver,
+    find_similar_thoughts,
+    get_pattern,
+    get_all_patterns,
+    search_graph,
+    check_for_contradictions,
+    record_feedback,
+)
 from config import settings
 import logging
 
@@ -70,15 +78,19 @@ class ForumAgent:
         async with self.driver.session() as session:
             results = await session.execute_read(find_similar_thoughts, question, limit)
 
-        # Format for DSPy
-        similar = []
-        for r in results:
-            similar.append({
-                "thread_id": r["t.thread_id"],
-                "core_problem": r["t.core_problem"],
-                "confidence": r["t.confidence"],
-                "suggested_fixes": r["t.suggested_fixes"],
-            })
+        # Results are already simple dicts from ai.kg.find_similar_thoughts
+        similar = [
+            {
+                "thought_id": r.get("thought_id"),
+                "thread_id": r.get("thread_id"),
+                "core_problem": r.get("core_problem"),
+                "confidence": r.get("confidence", 0.5),
+                "suggested_fixes": r.get("suggested_fixes", []),
+                "pattern": r.get("pattern"),
+                "score": r.get("score"),
+            }
+            for r in results
+        ]
 
         logger.info(f"Found {len(similar)} similar problems")
         return similar
@@ -115,6 +127,44 @@ class ForumAgent:
         logger.info(f"Identified {len(patterns)} relevant patterns")
         return patterns
 
+    # ------------------------------------------------------------------
+    # Tool-like helper methods for ReAct and external callers
+    # ------------------------------------------------------------------
+
+    async def search_similar_problems(self, query: str, limit: int = 5) -> list[dict]:
+        """Tool: search_similar_problems(query, limit) → list of similar THOUGHTs."""
+        return await self._find_similar_problems(query, limit)
+
+    async def get_pattern_examples(self, pattern_name: str) -> list[dict]:
+        """Tool: get_pattern_examples(pattern_name) → example THOUGHTs for a pattern."""
+        async with self.driver.session() as session:
+            examples = await session.execute_read(get_pattern, pattern_name)
+        return examples
+
+    async def check_contradictions(self, claim: str, thought_id: str | None = None) -> list[dict]:
+        """Tool: check_contradictions(claim) → possibly conflicting THOUGHTs.
+
+        If thought_id is provided, it will be excluded from matches when supported
+        by the underlying graph function.
+        """
+        async with self.driver.session() as session:
+            # When no thought_id is known yet, use an empty string placeholder
+            results = await session.execute_read(
+                check_for_contradictions,
+                thought_id or "",
+                claim,
+            )
+        return results
+
+    async def store_learning(self, thought_id: str, signal_type: str, source: str = "explicit") -> None:
+        """Tool: store_learning(observation) via feedback signals.
+
+        This is a thin wrapper over record_feedback so higher layers can
+        inform the graph about whether an answer was helpful.
+        """
+        async with self.driver.session() as session:
+            await session.execute_write(record_feedback, thought_id, signal_type, source)
+
     async def get_pattern_summary(self, pattern_name: str) -> dict:
         """Get detailed summary of a specific pattern."""
         async with self.driver.session() as session:
@@ -150,10 +200,12 @@ class ForumAgent:
 
         return [
             {
-                "thread_id": r["t.thread_id"],
-                "core_problem": r["t.core_problem"],
-                "confidence": r["t.confidence"],
-                "pattern": r["t.potential_pattern"],
+                "thought_id": r.get("thought_id"),
+                "thread_id": r.get("thread_id"),
+                "core_problem": r.get("core_problem"),
+                "confidence": r.get("confidence", 0.5),
+                "pattern": r.get("pattern"),
+                "score": r.get("score", 1.0),
             }
             for r in results
         ]

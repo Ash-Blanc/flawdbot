@@ -77,6 +77,7 @@ services:
       - MISTRAL_API_KEY=${MISTRAL_API_KEY}
       - REDIS_URL=redis://redis:6379/0
       - POSTGRES_URL=postgresql://clawdbot:clawdbot_password@postgres:5432/clawdbot
+      - DSPY_ENVIRONMENT=production
     depends_on:
       neo4j:
         condition: service_healthy
@@ -101,6 +102,7 @@ services:
       - NEO4J_PASSWORD=password
       - MISTRAL_API_KEY=${MISTRAL_API_KEY}
       - REDIS_URL=redis://redis:6379/0
+      - DSPY_ENVIRONMENT=production
     depends_on:
       neo4j:
         condition: service_healthy
@@ -123,6 +125,7 @@ services:
       - NEO4J_PASSWORD=password
       - MISTRAL_API_KEY=${MISTRAL_API_KEY}
       - DISCORD_WEBHOOK_SECRET=${DISCORD_WEBHOOK_SECRET:-}
+      - DSPY_ENVIRONMENT=production
     depends_on:
       neo4j:
         condition: service_healthy

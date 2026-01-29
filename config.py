@@ -12,6 +12,12 @@ class Settings(BaseSettings):
     mistral_api_key: str
     redis_url: str = "redis://localhost:6379/0"
 
+    # DSPy / LM configuration
+    dspy_max_tokens: int = 4096
+    dspy_temperature: float = 0.7
+    dspy_cache_enabled: bool = False
+    dspy_environment: str = "production"  # or "training"
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 
 
