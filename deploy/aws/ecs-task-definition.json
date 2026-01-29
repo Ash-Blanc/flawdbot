@@ -1,0 +1,144 @@
+{
+  "family": "flawdbot",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "2048",
+  "memory": "4096",
+  "executionRoleArn": "arn:aws:iam::ACCOUNT_ID:role/ecsTaskExecutionRole",
+  "taskRoleArn": "arn:aws:iam::ACCOUNT_ID:role/flawdbotTaskRole",
+  "containerDefinitions": [
+    {
+      "name": "bot",
+      "image": "ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/flawdbot:latest",
+      "essential": true,
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/clawdbot",
+          "awslogs-region": "REGION",
+          "awslogs-stream-prefix": "bot"
+        }
+      },
+      "secrets": [
+        {
+          "name": "DISCORD_TOKEN",
+          "valueFrom": "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:flawdbot/discord-token"
+        },
+        {
+          "name": "MISTRAL_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:flawdbot/mistral-key"
+        }
+      ],
+      "environment": [
+        {
+          "name": "FORUM_CHANNEL_ID",
+          "value": "YOUR_CHANNEL_ID"
+        },
+        {
+          "name": "NEO4J_URI",
+          "value": "bolt://YOUR_NEO4J_ENDPOINT:7687"
+        },
+        {
+          "name": "NEO4J_USER",
+          "value": "neo4j"
+        },
+        {
+          "name": "NEO4J_PASSWORD",
+          "value": "YOUR_PASSWORD"
+        },
+        {
+          "name": "REDIS_URL",
+          "value": "YOUR_REDIS_ENDPOINT"
+        }
+      ]
+    },
+    {
+      "name": "api",
+      "image": "ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/flawdbot:latest",
+      "command": ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"],
+      "essential": true,
+      "portMappings": [
+        {
+          "containerPort": 8000,
+          "protocol": "tcp"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/clawdbot",
+          "awslogs-region": "REGION",
+          "awslogs-stream-prefix": "api"
+        }
+      },
+      "secrets": [
+        {
+          "name": "MISTRAL_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:clawdbot/mistral-key"
+        }
+      ],
+      "environment": [
+        {
+          "name": "NEO4J_URI",
+          "value": "bolt://YOUR_NEO4J_ENDPOINT:7687"
+        },
+        {
+          "name": "NEO4J_USER",
+          "value": "neo4j"
+        },
+        {
+          "name": "NEO4J_PASSWORD",
+          "value": "YOUR_PASSWORD"
+        },
+        {
+          "name": "REDIS_URL",
+          "value": "YOUR_REDIS_ENDPOINT"
+        }
+      ]
+    },
+    {
+      "name": "webhooks",
+      "image": "ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/flawdbot:latest",
+      "command": ["uvicorn", "webhook_server:app", "--host", "0.0.0.0", "--port", "8001"],
+      "essential": true,
+      "portMappings": [
+        {
+          "containerPort": 8001,
+          "protocol": "tcp"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/clawdbot",
+          "awslogs-region": "REGION",
+          "awslogs-stream-prefix": "webhooks"
+        }
+      },
+      "secrets": [
+        {
+          "name": "MISTRAL_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:flawdbot/mistral-key"
+        },
+        {
+          "name": "DISCORD_WEBHOOK_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:flawdbot/discord-webhook-secret"
+        }
+      ],
+      "environment": [
+        {
+          "name": "NEO4J_URI",
+          "value": "bolt://YOUR_NEO4J_ENDPOINT:7687"
+        },
+        {
+          "name": "NEO4J_USER",
+          "value": "neo4j"
+        },
+        {
+          "name": "NEO4J_PASSWORD",
+          "value": "YOUR_PASSWORD"
+        }
+      ]
+    }
+  ]
+}

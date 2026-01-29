@@ -1,0 +1,14 @@
+{
+  "lastAgent": "agent-dc39ae56-c388-407d-8464-e961d4dc3844",
+  "sessionsByServer": {
+    "api.letta.com": {
+      "agentId": "agent-dc39ae56-c388-407d-8464-e961d4dc3844",
+      "conversationId": "default"
+    }
+  },
+  "lastSession": {
+    "agentId": "agent-dc39ae56-c388-407d-8464-e961d4dc3844",
+    "conversationId": "default"
+  },
+  "memoryReminderInterval": 10
+}
