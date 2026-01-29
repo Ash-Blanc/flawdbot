@@ -11,6 +11,9 @@ COPY pyproject.toml uv.lock ./
 # Install dependencies
 RUN uv sync --frozen
 
+# Use the virtual environment
+ENV PATH="/app/.venv/bin:$PATH"
+
 # Copy application code
 COPY . .
 
